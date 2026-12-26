@@ -13,18 +13,15 @@ export class CameraController {
   private readonly terrain: TerrainBuilder;
   private targetSoldier: TestSoldier;
 
-  // Параметры RTS-камеры (угол ~50°)
   private readonly rtsFocus = new THREE.Vector3(0, 0, 32);
   private rtsYaw = 0;
   private rtsDistance = 42;
   private rtsTargetDistance = 42;
 
-  // Параметры 3-го лица
   private tpYaw = 0;
   private tpPitch = -0.14;
   private adsBlend = 0;
 
-  // Переиспользуемые векторы для сглаживания (без аллокаций в update)
   private readonly currentPos = new THREE.Vector3(0, 32, 62);
   private readonly currentLookAt = new THREE.Vector3(0, 0, 32);
   private readonly desiredPos = new THREE.Vector3();
@@ -52,9 +49,8 @@ export class CameraController {
     this.camera.position.copy(this.currentPos);
     this.camera.lookAt(this.currentLookAt);
 
-    // Автоматический выход из 3-го лица при освобождении Pointer Lock по Esc
     this.events.on('pointerlock:changed', ({ locked }) => {
-      if (!locked && this.mode === 'THIRD_PERSON') {
+      if (!locked && !this.input.isTouchDevice && this.mode === 'THIRD_PERSON') {
         this.setMode('RTS');
       }
     });
@@ -67,9 +63,12 @@ export class CameraController {
     if (nextMode === 'THIRD_PERSON') {
       this.tpYaw = this.targetSoldier.root.rotation.y - Math.PI;
       this.tpPitch = -0.1;
-      this.input.requestPointerLock();
+      if (!this.input.isTouchDevice) {
+        this.input.requestPointerLock();
+      }
     } else if (nextMode === 'RTS') {
       this.input.exitPointerLock();
+      this.input.resetVirtualControls();
       this.targetSoldier.getPosition(this.rtsFocus);
       this.rtsTargetDistance = THREE.MathUtils.clamp(this.rtsTargetDistance, 22, 54);
     }
@@ -82,7 +81,7 @@ export class CameraController {
   }
 
   public get isADS(): boolean {
-    return this.mode === 'THIRD_PERSON' && this.input.isMouseDown(2);
+    return this.mode === 'THIRD_PERSON' && (this.input.isMouseDown(2) || this.input.virtualAdsActive);
   }
 
   public getThirdPersonYaw(): number {
@@ -100,14 +99,12 @@ export class CameraController {
       this.updateThirdPerson(dt);
     }
 
-    // Плавная экспоненциальная интерполяция позиции и цели взгляда
     const posLerp = this.mode === 'THIRD_PERSON' ? 1 - Math.exp(-15 * dt) : 1 - Math.exp(-10 * dt);
     const lookLerp = this.mode === 'THIRD_PERSON' ? 1 - Math.exp(-22 * dt) : 1 - Math.exp(-12 * dt);
 
     this.currentPos.lerp(this.desiredPos, posLerp);
     this.currentLookAt.lerp(this.desiredLookAt, lookLerp);
 
-    // Защита камеры от проваливания под грунт/стенки окопа
     const minGroundY = this.terrain.getHeightAt(this.currentPos.x, this.currentPos.z) + 0.45;
     if (this.currentPos.y < minGroundY) {
       this.currentPos.y = minGroundY;
@@ -135,24 +132,41 @@ export class CameraController {
       this.rtsFocus.addScaledVector(this._panRight, -panSpeed);
     }
 
-    // Вращение Q/E
     if (this.input.isKeyDown('KeyQ')) this.rtsYaw += 1.65 * dt;
     if (this.input.isKeyDown('KeyE')) this.rtsYaw -= 1.65 * dt;
 
-    // Вращение Alt + мышь
     const altHeld = this.input.isKeyDown('AltLeft') || this.input.isKeyDown('AltRight');
     if (altHeld && (this.input.isMouseDown(0) || this.input.isMouseDown(2))) {
       this.rtsYaw -= this.input.mouseDeltaX * 0.0055;
     }
 
-    // Перетаскивание карты средней кнопкой мыши (СКМ)
     if (this.input.isMouseDown(1)) {
       const dragScale = this.rtsDistance * 0.0022;
       this.rtsFocus.addScaledVector(this._panRight, -this.input.mouseDeltaX * dragScale);
       this.rtsFocus.addScaledVector(this._panForward, this.input.mouseDeltaY * dragScale);
     }
 
-    // Зум колёсиком
+    // Сенсорное перемещение RTS-камеры 1 пальцем
+    if (this.input.touchPanX !== 0 || this.input.touchPanY !== 0) {
+      const touchDragScale = this.rtsDistance * 0.0028;
+      this.rtsFocus.addScaledVector(this._panRight, -this.input.touchPanX * touchDragScale);
+      this.rtsFocus.addScaledVector(this._panForward, this.input.touchPanY * touchDragScale);
+    }
+
+    // Сенсорный зум (щипок 2 пальцами)
+    if (this.input.touchPinchDelta !== 0) {
+      this.rtsTargetDistance = THREE.MathUtils.clamp(
+        this.rtsTargetDistance - this.input.touchPinchDelta * 0.14,
+        14,
+        92
+      );
+    }
+
+    // Сенсорное вращение 2 пальцами
+    if (this.input.touchRotateDelta !== 0) {
+      this.rtsYaw -= this.input.touchRotateDelta * 1.15;
+    }
+
     if (this.input.wheelDelta !== 0) {
       this.rtsTargetDistance = THREE.MathUtils.clamp(
         this.rtsTargetDistance + this.input.wheelDelta * 4.5,
@@ -177,7 +191,6 @@ export class CameraController {
 
     this.computeRtsVectors(this.desiredPos, this.desiredLookAt);
 
-    // Возврат стандартного FOV
     if (Math.abs(this.camera.fov - 52) > 0.05) {
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, 52, 1 - Math.exp(-10 * dt));
       this.camera.updateProjectionMatrix();
@@ -185,7 +198,6 @@ export class CameraController {
   }
 
   private computeRtsVectors(outPos: THREE.Vector3, outLook: THREE.Vector3): void {
-    // Угол наклона ~50° с лёгкой адаптацией при зуме
     const t = THREE.MathUtils.clamp((this.rtsDistance - 14) / (92 - 14), 0, 1);
     const pitchRad = THREE.MathUtils.degToRad(THREE.MathUtils.lerp(44, 56, t));
     const horizDist = Math.cos(pitchRad) * this.rtsDistance;
@@ -200,11 +212,22 @@ export class CameraController {
   }
 
   private updateThirdPerson(dt: number): void {
-    const sensitivity = this.isADS ? 0.0014 : 0.0023;
+    const mouseSens = this.isADS ? 0.0014 : 0.0023;
     if (this.input.isPointerLocked) {
-      this.tpYaw -= this.input.mouseDeltaX * sensitivity;
+      this.tpYaw -= this.input.mouseDeltaX * mouseSens;
       this.tpPitch = THREE.MathUtils.clamp(
-        this.tpPitch - this.input.mouseDeltaY * sensitivity,
+        this.tpPitch - this.input.mouseDeltaY * mouseSens,
+        -0.95,
+        1.05
+      );
+    }
+
+    // Сенсорный обзор в 3-м лице (правая область экрана)
+    if (this.input.touchLookDeltaX !== 0 || this.input.touchLookDeltaY !== 0) {
+      const touchSens = this.isADS ? 0.0028 : 0.0048;
+      this.tpYaw -= this.input.touchLookDeltaX * touchSens;
+      this.tpPitch = THREE.MathUtils.clamp(
+        this.tpPitch - this.input.touchLookDeltaY * touchSens,
         -0.95,
         1.05
       );
@@ -222,7 +245,6 @@ export class CameraController {
     this.targetSoldier.getPosition(this._soldierPos);
     const shoulderHeight = this.targetSoldier.getEyeHeight() + 0.1;
 
-    // Смещение за правое плечо бойца
     const distBack = THREE.MathUtils.lerp(2.75, 1.35, this.adsBlend);
     const rightOffset = THREE.MathUtils.lerp(0.62, 0.42, this.adsBlend);
 
@@ -231,11 +253,9 @@ export class CameraController {
     const sinY = Math.sin(this.tpYaw);
     const cosY = Math.cos(this.tpYaw);
 
-    // Вектор взгляда камеры
     this._aimDir.set(-sinY * cosP, sinP, -cosY * cosP);
     this._panRight.set(cosY, 0, -sinY);
 
-    // Опорная точка плеча
     const pivotX = this._soldierPos.x + this._panRight.x * rightOffset;
     const pivotY = this._soldierPos.y + shoulderHeight;
     const pivotZ = this._soldierPos.z + this._panRight.z * rightOffset;
@@ -246,7 +266,6 @@ export class CameraController {
       pivotZ - this._aimDir.z * distBack
     );
 
-    // Точка прицеливания вперёд по лучу камеры
     this.desiredLookAt.set(
       pivotX + this._aimDir.x * 28,
       pivotY + this._aimDir.y * 28,
