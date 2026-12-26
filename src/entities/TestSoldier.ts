@@ -30,12 +30,11 @@ export class TestSoldier {
   public stance: Stance = 'STAND';
   public selected = true;
 
-  private yaw = Math.PI; // Лицом на север (в сторону промзоны)
+  private yaw = Math.PI;
   private animPhase = 0;
   private currentStanceOffset = 0;
   private currentBodyPitch = 0;
 
-  // Переиспользуемые векторы (нулевые аллокации в update)
   private readonly _moveDir = new THREE.Vector3();
   private readonly _forward = new THREE.Vector3();
   private readonly _right = new THREE.Vector3();
@@ -87,7 +86,6 @@ export class TestSoldier {
 
     this.materials.push(uniformMat, gearMat, skinMat, darkMetalMat, bootMat, ringMat);
 
-    // Кольцо выделения у ног
     const ringGeom = new THREE.RingGeometry(0.45, 0.56, 24);
     ringGeom.rotateX(-Math.PI / 2);
     this.geometries.push(ringGeom);
@@ -95,9 +93,8 @@ export class TestSoldier {
     this.selectionRing.position.y = 0.06;
     this.root.add(this.selectionRing);
 
-    // Невидимый хитбокс для удобного клика в RTS-режиме
-    const hitGeom = new THREE.CylinderGeometry(0.48, 0.48, 1.85, 8);
-    hitGeom.translate(0, 0.92, 0);
+    const hitGeom = new THREE.CylinderGeometry(0.62, 0.62, 1.9, 8);
+    hitGeom.translate(0, 0.95, 0);
     const hitMat = new THREE.MeshBasicMaterial({ visible: false });
     this.geometries.push(hitGeom);
     this.materials.push(hitMat);
@@ -107,7 +104,6 @@ export class TestSoldier {
 
     this.root.add(this.bodyPivot);
 
-    // Ноги (сочленение от бёдер)
     const legUpperGeom = new THREE.BoxGeometry(0.18, 0.46, 0.19);
     const legLowerGeom = new THREE.BoxGeometry(0.15, 0.42, 0.16);
     const bootGeom = new THREE.BoxGeometry(0.15, 0.14, 0.28);
@@ -134,7 +130,6 @@ export class TestSoldier {
     buildLeg(this.leftLeg, -0.12);
     buildLeg(this.rightLeg, 0.12);
 
-    // Торс + плитник + подсумки + рюкзак
     this.torsoGroup.position.set(0, 0.94, 0);
     const torsoGeom = new THREE.BoxGeometry(0.42, 0.56, 0.25);
     const vestGeom = new THREE.BoxGeometry(0.46, 0.44, 0.31);
@@ -150,7 +145,6 @@ export class TestSoldier {
     vest.position.y = 0.31;
     vest.castShadow = true;
 
-    // 3 магазинных подсумка спереди
     for (let i = -1; i <= 1; i++) {
       const pouch = new THREE.Mesh(pouchGeom, gearMat);
       pouch.position.set(i * 0.12, 0.22, 0.18);
@@ -164,7 +158,6 @@ export class TestSoldier {
     this.torsoGroup.add(torso, vest, backpack);
     this.bodyPivot.add(this.torsoGroup);
 
-    // Голова + шлем FAST + баллистические очки + активные наушники
     this.headGroup.position.set(0, 0.62, 0);
     const headGeom = new THREE.BoxGeometry(0.21, 0.23, 0.22);
     const helmetGeom = new THREE.SphereGeometry(0.165, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.62);
@@ -192,7 +185,6 @@ export class TestSoldier {
     this.headGroup.add(head, helmet, goggles, earL, earR);
     this.torsoGroup.add(this.headGroup);
 
-    // Руки + детализированный штурмовой автомат с коллиматором и глушителем
     const armGeom = new THREE.BoxGeometry(0.13, 0.46, 0.13);
     this.geometries.push(armGeom);
 
@@ -274,7 +266,6 @@ export class TestSoldier {
     cameraYaw: number,
     cameraPitch: number
   ): void {
-    // Переключение стоек (C — присед, Z — лёжа)
     if (input.consumeKeyPress('KeyC')) {
       this.stance = this.stance === 'CROUCH' ? 'STAND' : 'CROUCH';
       this.events.emit('soldier:stanceChanged', { stance: this.stance });
@@ -284,19 +275,28 @@ export class TestSoldier {
       this.events.emit('soldier:stanceChanged', { stance: this.stance });
     }
 
-    // Векторы движения относительно направления камеры 3-го лица
     this._forward.set(-Math.sin(cameraYaw), 0, -Math.cos(cameraYaw));
     this._right.set(Math.cos(cameraYaw), 0, -Math.sin(cameraYaw));
+
+    let moveForward = input.virtualMoveY;
+    let moveRight = input.virtualMoveX;
+    if (input.isKeyDown('KeyW')) moveForward += 1;
+    if (input.isKeyDown('KeyS')) moveForward -= 1;
+    if (input.isKeyDown('KeyD')) moveRight += 1;
+    if (input.isKeyDown('KeyA')) moveRight -= 1;
+
     this._moveDir.set(0, 0, 0);
+    this._moveDir.addScaledVector(this._forward, moveForward);
+    this._moveDir.addScaledVector(this._right, moveRight);
 
-    if (input.isKeyDown('KeyW')) this._moveDir.add(this._forward);
-    if (input.isKeyDown('KeyS')) this._moveDir.sub(this._forward);
-    if (input.isKeyDown('KeyD')) this._moveDir.add(this._right);
-    if (input.isKeyDown('KeyA')) this._moveDir.sub(this._right);
-
-    const isMoving = this._moveDir.lengthSq() > 0.001;
+    const inputMag = Math.min(1, this._moveDir.length());
+    const isMoving = inputMag > 0.06;
+    const isAiming = input.isMouseDown(2) || input.virtualAdsActive;
     const isSprinting =
-      isMoving && input.isKeyDown('ShiftLeft') && this.stance !== 'PRONE' && !input.isMouseDown(2);
+      isMoving &&
+      (input.isKeyDown('ShiftLeft') || input.virtualSprintActive) &&
+      this.stance !== 'PRONE' &&
+      !isAiming;
 
     if (isSprinting && this.stance === 'CROUCH') {
       this.stance = 'STAND';
@@ -307,14 +307,15 @@ export class TestSoldier {
     if (this.stance === 'CROUCH') speed = 2.2;
     if (this.stance === 'PRONE') speed = 1.15;
     if (isSprinting) speed = 6.2;
-    if (input.isMouseDown(2)) speed *= 0.65;
+    if (isAiming) speed *= 0.65;
+
+    const effectiveSpeed = isMoving ? speed * inputMag : 0;
 
     if (isMoving) {
-      this._moveDir.normalize().multiplyScalar(speed * dt);
+      this._moveDir.normalize().multiplyScalar(effectiveSpeed * dt);
       const nextX = THREE.MathUtils.clamp(this.root.position.x + this._moveDir.x, -96, 96);
       const nextZ = THREE.MathUtils.clamp(this.root.position.z + this._moveDir.z, -96, 96);
 
-      // Разрешение коллизий по осям X и Z (скольжение вдоль стен)
       if (!this.collides(nextX, this.root.position.z)) {
         this.root.position.x = nextX;
       }
@@ -323,7 +324,6 @@ export class TestSoldier {
       }
     }
 
-    // Привязка к высоте ландшафта (включая окопы и воронки)
     const groundY = this.terrain.getHeightAt(this.root.position.x, this.root.position.z);
     this.root.position.y = THREE.MathUtils.lerp(
       this.root.position.y,
@@ -331,19 +331,17 @@ export class TestSoldier {
       1 - Math.exp(-22 * dt)
     );
 
-    // Плавный поворот корпуса по лучу камеры
     const targetYaw = cameraYaw + Math.PI;
     const deltaYaw = Math.atan2(Math.sin(targetYaw - this.yaw), Math.cos(targetYaw - this.yaw));
     this.yaw += deltaYaw * (1 - Math.exp(-14 * dt));
     this.root.rotation.y = this.yaw;
 
-    // Вертикальное прицеливание руками и головой
     const aimPitch = THREE.MathUtils.clamp(-cameraPitch * 0.7, -0.55, 0.55);
     this.rightArm.rotation.x = aimPitch;
     this.leftArm.rotation.x = aimPitch;
     this.headGroup.rotation.x = aimPitch * 0.5;
 
-    this.updateProceduralAnimation(dt, isMoving ? speed : 0);
+    this.updateProceduralAnimation(dt, effectiveSpeed);
   }
 
   public updateIdle(dt: number): void {
