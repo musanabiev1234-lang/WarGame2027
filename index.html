@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SECTOR ZERO — Tactical RTT / Direct Control</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+
+      <div id="hud">
+        <div class="hud-top-left">
+          <div class="mode-badge" id="mode-badge">РЕЖИМ: ТАКТИЧЕСКИЙ (RTS)</div>
+          <div class="perf-line" id="perf-line">FPS: 60 | DRAW: 0</div>
+        </div>
+
+        <div class="hud-top-right">
+          <button id="btn-toggle-mode" class="tac-btn" type="button">
+            [F] ПРЯМОЕ УПРАВЛЕНИЕ
+          </button>
+        </div>
+
+        <div id="crosshair" class="crosshair hidden">
+          <span class="ch-line ch-top"></span>
+          <span class="ch-line ch-bottom"></span>
+          <span class="ch-line ch-left"></span>
+          <span class="ch-line ch-right"></span>
+          <span class="ch-dot"></span>
+        </div>
+
+        <div id="pointer-hint" class="pointer-hint hidden">
+          Кликните по экрану для захвата мыши или нажмите [F] / [Esc] для возврата в RTS
+        </div>
+
+        <div class="hud-bottom-left" id="controls-panel">
+          <div class="controls-title" id="controls-title">УПРАВЛЕНИЕ RTS</div>
+          <div class="controls-body" id="controls-body">
+            WASD / Стрелки / СКМ — камера &nbsp;|&nbsp; Колесо — зум &nbsp;|&nbsp; Q/E или Alt+Мышь — поворот<br />
+            ЛКМ по бойцу — выбор &nbsp;|&nbsp; Двойной клик или <b>F</b> — прямое управление от 3-го лица
+          </div>
+        </div>
+
+        <div class="hud-bottom-right" id="unit-status">
+          <div class="unit-name">ШТУРМОВИК [АЛЬФА-1]</div>
+          <div class="unit-stance" id="unit-stance">СТОЙКА: СТОЯ</div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
