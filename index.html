@@ -2,7 +2,10 @@
 <html lang="ru">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
     <title>SECTOR ZERO — Tactical RTT / Direct Control</title>
   </head>
   <body>
@@ -44,6 +47,30 @@
         <div class="hud-bottom-right" id="unit-status">
           <div class="unit-name">ШТУРМОВИК [АЛЬФА-1]</div>
           <div class="unit-stance" id="unit-stance">СТОЙКА: СТОЯ</div>
+        </div>
+
+        <!-- Сенсорные элементы управления (автоматически включаются в 3-м лице на смартфоне) -->
+        <div id="touch-controls" class="touch-controls hidden">
+          <div id="touch-joy-zone" class="touch-joy-zone">
+            <div class="touch-joy-base">
+              <div id="touch-joy-knob" class="touch-joy-knob"></div>
+            </div>
+          </div>
+
+          <div class="touch-actions">
+            <button id="touch-btn-ads" class="touch-btn touch-btn-primary" type="button">
+              ПРИЦЕЛ
+            </button>
+            <button id="touch-btn-sprint" class="touch-btn" type="button">СПРИНТ</button>
+            <div class="touch-stance-row">
+              <button id="touch-btn-crouch" class="touch-btn touch-btn-sm" type="button">
+                ПРИСЕД
+              </button>
+              <button id="touch-btn-prone" class="touch-btn touch-btn-sm" type="button">
+                ЛЁЖА
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
