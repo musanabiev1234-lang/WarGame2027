@@ -7,6 +7,7 @@ import { TerrainBuilder } from '../world/TerrainBuilder';
 import { IndustrialZoneBuilder } from '../world/IndustrialZoneBuilder';
 import { TestSoldier } from '../entities/TestSoldier';
 import { CameraController } from '../camera/CameraController';
+import { TouchControls } from '../ui/TouchControls';
 
 export class Engine {
   private readonly canvas: HTMLCanvasElement;
@@ -22,6 +23,7 @@ export class Engine {
   private readonly industrial: IndustrialZoneBuilder;
   private readonly soldier: TestSoldier;
   private readonly cameraController: CameraController;
+  private readonly touchControls: TouchControls;
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
@@ -29,12 +31,13 @@ export class Engine {
   private readonly skyGeom: THREE.SphereGeometry;
   private readonly skyMat: THREE.ShaderMaterial;
 
-  // Элементы HUD
   private readonly modeBadge = document.getElementById('mode-badge') as HTMLElement;
   private readonly perfLine = document.getElementById('perf-line') as HTMLElement;
   private readonly btnToggleMode = document.getElementById('btn-toggle-mode') as HTMLButtonElement;
   private readonly crosshair = document.getElementById('crosshair') as HTMLElement;
   private readonly pointerHint = document.getElementById('pointer-hint') as HTMLElement;
+  private readonly controlsPanel = document.getElementById('controls-panel') as HTMLElement;
+  private readonly unitStatus = document.getElementById('unit-status') as HTMLElement;
   private readonly controlsTitle = document.getElementById('controls-title') as HTMLElement;
   private readonly controlsBody = document.getElementById('controls-body') as HTMLElement;
   private readonly unitStance = document.getElementById('unit-stance') as HTMLElement;
@@ -52,22 +55,23 @@ export class Engine {
     this.input = new InputManager(canvas, this.events);
     this.assetLoader = new AssetLoader();
 
-    // WebGL2 рендерер с ограничением DPR <= 2
-    const context = canvas.getContext('webgl2', { antialias: true, powerPreference: 'high-performance' });
+    const context = canvas.getContext('webgl2', {
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       context: context ?? undefined,
       antialias: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.applyPixelRatio();
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.96;
 
-    // Сцена и осенний туман
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#7f878a');
     this.scene.fog = new THREE.FogExp2('#7c8486', 0.0082);
@@ -79,7 +83,6 @@ export class Engine {
       360
     );
 
-    // Процедурное пасмурное осеннее небо
     this.skyGeom = new THREE.SphereGeometry(240, 24, 16);
     this.skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
@@ -111,13 +114,11 @@ export class Engine {
 
     this.setupLighting();
 
-    // Генерация текстур, карты и тестового бойца
     this.textures = new ProceduralTextures();
     this.terrain = new TerrainBuilder(this.textures);
     this.industrial = new IndustrialZoneBuilder(this.textures, this.terrain);
     this.scene.add(this.terrain.group, this.industrial.group);
 
-    // Боец появляется у линии окопов с видом на воронки и промзону
     this.soldier = new TestSoldier(
       this.textures,
       this.terrain,
@@ -135,9 +136,17 @@ export class Engine {
       this.terrain,
       this.soldier
     );
+    this.touchControls = new TouchControls(this.input, this.events);
 
     this.bindUIEvents();
+    this.updateModeUI(this.cameraController.mode);
     window.addEventListener('resize', this.onResize);
+  }
+
+  private applyPixelRatio(): void {
+    // На смартфонах ограничиваем DPR до 1.5 для стабильных 60 FPS
+    const maxDpr = this.input.isTouchDevice ? 1.5 : 2;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, maxDpr));
   }
 
   private setupLighting(): void {
@@ -147,7 +156,8 @@ export class Engine {
     const sun = new THREE.DirectionalLight('#dfe5ea', 1.45);
     sun.position.set(55, 78, 35);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    const shadowSize = this.input.isTouchDevice ? 1024 : 2048;
+    sun.shadow.mapSize.set(shadowSize, shadowSize);
     sun.shadow.camera.near = 10;
     sun.shadow.camera.far = 260;
     const d = 105;
@@ -164,8 +174,12 @@ export class Engine {
     this.canvas.addEventListener('mousedown', this.onCanvasMouseDown);
 
     this.events.on('camera:modeChanged', ({ mode }) => this.updateModeUI(mode));
+    this.events.on('input:touchDetected', () => {
+      this.applyPixelRatio();
+      this.updateModeUI(this.cameraController.mode);
+    });
     this.events.on('pointerlock:changed', ({ locked }) => {
-      if (this.cameraController.mode === 'THIRD_PERSON') {
+      if (this.cameraController.mode === 'THIRD_PERSON' && !this.input.isTouchDevice) {
         this.pointerHint.classList.toggle('hidden', locked);
       } else {
         this.pointerHint.classList.add('hidden');
@@ -182,27 +196,48 @@ export class Engine {
   };
 
   private readonly onCanvasMouseDown = (): void => {
-    if (this.cameraController.mode === 'THIRD_PERSON' && !this.input.isPointerLocked) {
+    if (
+      !this.input.isTouchDevice &&
+      this.cameraController.mode === 'THIRD_PERSON' &&
+      !this.input.isPointerLocked
+    ) {
       this.input.requestPointerLock();
     }
   };
 
   private updateModeUI(mode: CameraMode): void {
     const isDirect = mode === 'THIRD_PERSON';
+    const isTouch = this.input.isTouchDevice;
+
     this.modeBadge.textContent = isDirect
-      ? 'РЕЖИМ: ПРЯМОЕ УПРАВЛЕНИЕ (3-Е ЛИЦО)'
+      ? 'РЕЖИМ: 3-Е ЛИЦО (DIRECT)'
       : 'РЕЖИМ: ТАКТИЧЕСКИЙ (RTS)';
     this.modeBadge.classList.toggle('direct', isDirect);
 
-    this.btnToggleMode.textContent = isDirect ? '[F / Esc] ВЕРНУТЬСЯ В RTS' : '[F] ПРЯМОЕ УПРАВЛЕНИЕ';
+    if (isTouch) {
+      this.btnToggleMode.textContent = isDirect ? 'ВЕРНУТЬСЯ В RTS' : '3-Е ЛИЦО';
+    } else {
+      this.btnToggleMode.textContent = isDirect ? '[F / Esc] ВЕРНУТЬСЯ В RTS' : '[F] ПРЯМОЕ УПРАВЛЕНИЕ';
+    }
+
     this.crosshair.classList.toggle('hidden', !isDirect);
-    this.pointerHint.classList.toggle('hidden', !isDirect || this.input.isPointerLocked);
+    this.pointerHint.classList.toggle('hidden', isTouch || !isDirect || this.input.isPointerLocked);
+
+    // В 3-м лице на смартфоне скрываем нижние инфо-панели, чтобы не перекрывать джойстик и кнопки
+    const hideBottomPanels = isTouch && isDirect;
+    this.controlsPanel.classList.toggle('hidden', hideBottomPanels);
+    this.unitStatus.classList.toggle('hidden', hideBottomPanels);
 
     if (isDirect) {
       this.controlsTitle.textContent = 'УПРАВЛЕНИЕ 3-Е ЛИЦО (DIRECT CONTROL)';
       this.controlsBody.innerHTML =
         '<b>WASD</b> — движение &nbsp;|&nbsp; <b>Shift</b> — спринт &nbsp;|&nbsp; <b>C</b> — присед &nbsp;|&nbsp; <b>Z</b> — лёжа<br />' +
         '<b>ПКМ</b> — прицеливание (FOV) &nbsp;|&nbsp; <b>F / Esc</b> — выход в RTS';
+    } else if (isTouch) {
+      this.controlsTitle.textContent = 'УПРАВЛЕНИЕ RTS (СЕНСОР)';
+      this.controlsBody.innerHTML =
+        '<b>1 палец</b> — сдвиг камеры &nbsp;|&nbsp; <b>2 пальца</b> — зум и поворот<br />' +
+        '<b>Двойной тап по бойцу</b> или кнопка сверху — 3-е лицо';
     } else {
       this.controlsTitle.textContent = 'УПРАВЛЕНИЕ RTS';
       this.controlsBody.innerHTML =
@@ -216,7 +251,7 @@ export class Engine {
     const h = Math.max(1, window.innerHeight);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.applyPixelRatio();
     this.renderer.setSize(w, h, false);
   };
 
@@ -233,7 +268,6 @@ export class Engine {
 
     this.handleModeInput();
 
-    // Фиксированный шаг симуляции
     this.accumulator += frameDt;
     while (this.accumulator >= this.fixedStep) {
       this.fixedUpdate(this.fixedStep);
@@ -246,7 +280,6 @@ export class Engine {
     this.renderer.render(this.scene, this.camera);
     this.input.endFrame();
 
-    // Счётчик FPS и draw calls
     this.fpsFrames++;
     this.fpsTimer += frameDt;
     if (this.fpsTimer >= 0.5) {
@@ -308,6 +341,7 @@ export class Engine {
     this.btnToggleMode.removeEventListener('click', this.onToggleButtonClick);
     this.canvas.removeEventListener('mousedown', this.onCanvasMouseDown);
 
+    this.touchControls.dispose();
     this.input.dispose();
     this.events.clear();
     this.soldier.dispose();
