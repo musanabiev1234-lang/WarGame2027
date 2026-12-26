@@ -5,6 +5,7 @@ export interface GameEventMap {
   'pointerlock:changed': { locked: boolean };
   'soldier:stanceChanged': { stance: 'STAND' | 'CROUCH' | 'PRONE' };
   'soldier:selected': { selected: boolean };
+  'input:touchDetected': { isTouch: boolean };
 }
 
 type EventHandler<T> = (payload: T) => void;
